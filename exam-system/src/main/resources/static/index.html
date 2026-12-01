@@ -1,0 +1,109 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Online Exam System</title>
+<style>
+:root{--bg:#f4f6fb;--c:#fff;--p:#3b5bdb;--t:#1f2937;--ok:#2f9e44;--bad:#e03131}
+@media(prefers-color-scheme:dark){:root{--bg:#111827;--c:#1f2937;--t:#f3f4f6}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--p);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}
+main{max-width:900px;margin:20px auto;padding:0 14px}
+.card{background:var(--c);border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0003}
+button{background:var(--p);color:#fff;border:0;padding:8px 14px;border-radius:6px;cursor:pointer;margin:2px}
+button.s{background:#6b7280}button.d{background:var(--bad)}button:disabled{opacity:.4}
+input,select{width:100%;padding:8px;margin:4px 0 10px;border:1px solid #9ca3af;border-radius:6px;background:var(--c);color:var(--t)}
+.opt{display:block;padding:10px;border:1px solid #9ca3af;border-radius:6px;margin:6px 0;cursor:pointer}
+.opt input{width:auto;margin:0 8px 0 0}.opt.sel{border-color:var(--p);background:#3b5bdb22}
+.nav button{width:38px;padding:6px 0}.nav button.done{background:var(--ok)}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #9ca3af55;text-align:left}
+.timer{font-weight:700;font-size:1.2em}.pass{color:var(--ok)}.fail{color:var(--bad)}
+</style></head><body>
+<header><b>📝 Online Exam System</b><span id="who"></span></header><main id="app"></main>
+<script>
+let T=sessionStorage.getItem('t'),U=JSON.parse(sessionStorage.getItem('u')||'null'),tm,cur,ans,idx,EX=[];
+const $=id=>document.getElementById(id),app=$('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);async function api(p,m='GET',b){
+  const r=await fetch('/api'+p,{method:m,headers:{'Content-Type':'application/json',...(T?{Authorization:'Bearer '+T}:{})},body:b?JSON.stringify(b):undefined});
+  if(r.status===401&&T){logout();throw new Error('Session expired')}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||'Request failed ('+r.status+')');return d}
+function logout(){sessionStorage.clear();T=U=null;show()}
+function show(){clearInterval(tm);
+  $('who').innerHTML=U?`${esc(U.name)} (${U.role}) <button class="s" onclick="logout()">Logout</button>`:'';
+  (!U?authView:U.role==='ADMIN'?adminView:studentView)().catch(e=>alert(e.message))}
+async function authView(){app.innerHTML=`<div class="card"><h3>Login</h3><input id="e" placeholder="Email"><input id="p" type="password" placeholder="Password"><button onclick="auth('login')">Login</button>
+<hr><h3>Student Registration</h3><input id="rn" placeholder="Name"><input id="re" placeholder="Email"><input id="rp" type="password" placeholder="Password (min 6)"><button onclick="auth('register')">Register</button>
+<p id="msg" class="fail"></p><small>Demo admin: admin@exam.com / admin123</small></div>`}
+async function auth(k){try{
+  const b=k==='login'?{email:$('e').value,password:$('p').value}:{name:$('rn').value,email:$('re').value,password:$('rp').value};
+  const d=await api('/auth/'+k,'POST',b);T=d.token;U={name:d.name,role:d.role};
+  sessionStorage.setItem('t',T);sessionStorage.setItem('u',JSON.stringify(U));show()}catch(e){$('msg').textContent=e.message}}
+
+/* ---------- STUDENT ---------- */
+async function studentView(){const [ex,h]=await Promise.all([api('/exams'),api('/attempts/my')]);EX=ex;
+  app.innerHTML=`<div class="card"><h3>Available Exams</h3><input id="q" placeholder="Search by title or category" oninput="filt()"><div id="el"></div></div>
+  <div id="lb"></div><div class="card"><h3>My Results</h3><table><tr><th>Exam</th><th>Score</th><th>Status</th><th>Date</th></tr>
+  ${h.map(a=>`<tr><td>${esc(a.exam)}</td><td>${a.score}/${a.total}</td><td class="${a.passed?'pass':'fail'}">${a.passed?'PASS':'FAIL'}</td><td>${new Date(a.submitTime).toLocaleString()}</td></tr>`).join('')||'<tr><td colspan=4>No attempts yet</td></tr>'}</table></div>`;filt()}
+function filt(){const q=$('q').value.toLowerCase();
+  $('el').innerHTML=EX.filter(e=>(e.title+e.category).toLowerCase().includes(q)).map(e=>`<div class="card"><b>${esc(e.title)}</b> <small>[${esc(e.category)}]</small><br>
+  ${e.questionCount} questions · ${e.durationMinutes} min · ${e.totalMarks} marks · pass ${e.passMarks}<br>
+  <button onclick="startExam(${e.id})" ${e.questionCount?'':'disabled'}>Start</button><button class="s" onclick="board(${e.id})">Leaderboard</button></div>`).join('')||'<p>No exams found.</p>'}
+async function board(id){const l=await api('/attempts/leaderboard/'+id);
+  $('lb').innerHTML=`<div class="card"><h3>Leaderboard (Top 10)</h3><ol>${l.map(x=>`<li>${esc(x.student)} — ${x.score}/${x.total}</li>`).join('')||'<li>No attempts yet</li>'}</ol></div>`}
+async function startExam(id){
+  try{cur=await api('/attempts/start/'+id,'POST')}catch(e){return alert(e.message)}
+  ans={};idx=0;const end=Date.now()+cur.remainingSeconds*1000;
+  tm=setInterval(()=>{const s=Math.max(0,Math.ceil((end-Date.now())/1000)),t=$('tm');
+    if(t){t.textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');t.className='timer'+(s<=60?' fail':'');t.style.opacity=(s<=60&&s%2)?.4:1}
+    const w=$('warn');if(w){w.style.display=s<=300&&s>0?'block':'none';w.textContent=s<=60?'⚠ Less than 1 minute left! The exam will auto-submit at 00:00.':'⏰ Less than 5 minutes remaining.'}
+    if(s<=0)submitExam(true)},500);drawQ()}
+function drawQ(){const q=cur.questions[idx],n=cur.questions.length;
+  app.innerHTML=`<div class="card" style="display:flex;justify-content:space-between"><b>${esc(cur.title)}</b><span class="timer" id="tm"></span></div>
+  <div id="warn" class="card fail" style="display:none;font-weight:700"></div>
+  <div class="card"><p><b>Q${idx+1}/${n}.</b> ${esc(q.text)} <small>(${q.marks} marks)</small></p>
+  ${q.options.map((o,i)=>`<label class="opt ${ans[q.id]===i?'sel':''}"><input type="radio" name="o" ${ans[q.id]===i?'checked':''} onchange="ans[${q.id}]=${i};drawQ()">${esc(o)}</label>`).join('')}
+  <button class="s" onclick="idx--;drawQ()" ${idx?'':'disabled'}>Previous</button><button class="s" onclick="idx++;drawQ()" ${idx<n-1?'':'disabled'}>Next</button>
+  <button class="d" onclick="submitExam(false)">Submit</button></div>
+  <div class="card nav">${cur.questions.map((x,i)=>`<button class="${ans[x.id]!==undefined?'done':'s'}" onclick="idx=${i};drawQ()">${i+1}</button>`).join('')}</div>`}
+async function submitExam(auto){
+  if(!auto&&!confirm('Submit the exam now?'))return;clearInterval(tm);
+  try{const r=await api(`/attempts/${cur.attemptId}/submit`,'POST',ans);
+    app.innerHTML=`<div class="card"><h2>${auto?'Time is up! ':''}Result</h2><h1>${r.score} / ${r.total}</h1>
+    <h2 class="${r.passed?'pass':'fail'}">${r.passed?'PASSED 🎉':'FAILED'}</h2>${r.late?'<p class="fail">Submitted after the allowed time.</p>':''}<button onclick="show()">Back to dashboard</button></div>`
+  }catch(e){alert(e.message);show()}}
+
+/* ---------- ADMIN ---------- */
+let EQ=null,QS=[],EXL=[];
+async function adminView(){const [ex,cats]=await Promise.all([api('/exams'),api('/categories')]);EXL=ex;
+  app.innerHTML=`<div class="card"><h3>Categories</h3>${cats.map(c=>`<span style="display:inline-block;margin:2px 6px 2px 0">${esc(c.name)} <button class="d" onclick="delCat(${c.id})">✕</button></span>`).join('')}<br>
+  <input id="cn" placeholder="New category name"><button onclick="addCat()">Add category</button></div>
+  <div class="card"><h3>Create Exam</h3><input id="t" placeholder="Title"><select id="c">${cats.map(c=>`<option>${esc(c.name)}</option>`).join('')}</select><input id="d" type="number" placeholder="Duration (minutes)"><input id="pm" type="number" placeholder="Passing marks"><button onclick="addExam()">Create</button></div>
+  <div class="card"><h3>Exams</h3><table><tr><th>Title</th><th>Category</th><th>Qs</th><th>Min</th><th>Marks / Pass</th><th></th></tr>
+  ${ex.map(e=>`<tr><td>${esc(e.title)}</td><td>${esc(e.category)}</td><td>${e.questionCount}</td><td>${e.durationMinutes}</td><td class="${e.questionCount&&e.passMarks>e.totalMarks?'fail':''}">${e.totalMarks} / ${e.passMarks}</td>
+  <td><button onclick="editExam(${e.id})">Edit</button><button onclick="manage(${e.id})">Questions</button><button class="d" onclick="delExam(${e.id})">Delete</button></td></tr>`).join('')}</table></div>
+  <div id="qm"></div><div class="card"><h3>Results & Analytics</h3><button onclick="results()">Load results</button><div id="rs"></div></div>`}
+async function addCat(){try{await api('/admin/categories','POST',{name:$('cn').value});adminView()}catch(e){alert(e.message)}}
+async function delCat(id){try{await api('/admin/categories/'+id,'DELETE');adminView()}catch(e){alert(e.message)}}
+async function addExam(){try{await api('/admin/exams','POST',{title:$('t').value,category:$('c').value,durationMinutes:+$('d').value,passMarks:+$('pm').value||0});adminView()}catch(e){alert(e.message)}}
+async function delExam(id){if(confirm('Delete this exam and its attempts?')){await api('/admin/exams/'+id,'DELETE');adminView()}}
+async function editExam(id){const x=EXL.find(e=>e.id===id);
+    const t=prompt('Title',x.title);if(t===null)return;
+    const d=prompt('Duration (minutes)',x.durationMinutes);if(d===null)return;
+    const p=prompt('Passing marks (total marks = '+x.totalMarks+')',x.passMarks);if(p===null)return;
+    try{await api('/admin/exams/'+id,'PUT',{title:t,category:x.category,durationMinutes:+d,passMarks:+p});adminView()}catch(e){alert(e.message)}}
+async function manage(id){EQ=null;QS=await api(`/admin/exams/${id}/questions`);
+  $('qm').innerHTML=`<div class="card"><h3>Question Bank</h3>
+  ${QS.map((q,i)=>`<p><b>${i+1}.</b> ${esc(q.text)} <small>(${q.marks}m)</small> <button class="s" onclick="editQ(${i})">Edit</button><button class="d" onclick="delQ(${q.id},${id})">✕</button><br>
+  ${q.options.map((o,j)=>`<span class="${j===q.correctIndex?'pass':''}">${'ABCD'[j]}) ${esc(o)}</span>`).join(' &nbsp; ')}</p>`).join('')||'<p>No questions yet.</p>'}
+  <hr><h4 id="qh">Add Question</h4><input id="qt" placeholder="Question text">
+  ${[0,1,2,3].map(i=>`<input id="o${i}" placeholder="Option ${'ABCD'[i]}">`).join('')}
+  <select id="ci"><option value="0">Correct: A</option><option value="1">Correct: B</option><option value="2">Correct: C</option><option value="3">Correct: D</option></select>
+  <input id="qmk" type="number" value="1" min="1" placeholder="Marks"><button id="sv" onclick="saveQ(${id})">Add</button><button class="s" onclick="manage(${id})">Clear</button></div>`}
+function editQ(i){const q=QS[i];EQ=q.id;$('qt').value=q.text;[0,1,2,3].forEach(j=>$('o'+j).value=q.options[j]||'');
+  $('ci').value=q.correctIndex;$('qmk').value=q.marks;$('qh').textContent='Edit Question';$('sv').textContent='Save changes';$('qt').scrollIntoView({behavior:'smooth'})}
+async function saveQ(id){try{const b={text:$('qt').value,options:[0,1,2,3].map(i=>$('o'+i).value),correctIndex:+$('ci').value,marks:+$('qmk').value||1};
+  EQ?await api('/admin/questions/'+EQ,'PUT',b):await api(`/admin/exams/${id}/questions`,'POST',b);await manage(id)}catch(e){alert(e.message)}}
+async function delQ(q,id){await api('/admin/questions/'+q,'DELETE');manage(id)}
+async function results(){const r=await api('/admin/results');
+  const avg=r.length?Math.round(r.reduce((s,x)=>s+(x.total?x.score/x.total*100:0),0)/r.length):0,pr=r.length?Math.round(r.filter(x=>x.passed).length/r.length*100):0;
+  $('rs').innerHTML=`<p>Attempts: <b>${r.length}</b> · Average score: <b>${avg}%</b> · Pass rate: <b>${pr}%</b></p><table><tr><th>Student</th><th>Exam</th><th>Score</th><th>Status</th><th>Date</th></tr>
+  ${r.map(x=>`<tr><td>${esc(x.student)}</td><td>${esc(x.exam)}</td><td>${x.score}/${x.total}</td><td class="${x.passed?'pass':'fail'}">${x.passed?'PASS':'FAIL'}</td><td>${new Date(x.submitTime).toLocaleString()}</td></tr>`).join('')}</table>`}
+show();
+</script></body></html>
